@@ -111,8 +111,19 @@ class HyperionThread(
         lastFrameNumber = 0
         sendTaskScheduled.set(false)
 
+        // Drop the socket: after sleep/wake the old TCP connection is dead but
+        // Socket.isConnected() still reports true, so it must not be reused.
+        val client = clientRef.getAndSet(null)
+        if (client != null) {
+            try {
+                client.disconnect()
+            } catch (ignored: IOException) {
+            }
+        }
+        connected.set(false)
+
         // Stop the connect() retry loop so it can't create a duplicate client while paused.
-        if (isAlive && !connected.get()) {
+        if (isAlive) {
             interrupt()
         }
     }
@@ -121,25 +132,41 @@ class HyperionThread(
         if (networkExecutor.isShutdown) return
         paused.set(false)
         networkExecutor.submit {
-            try {
-                val existing = clientRef.get()
-                if (existing != null && existing.isConnected()) {
-                    connected.set(true)
-                    callback.onConnected()
-                    return@submit
-                }
-
-                val client = createClient()
-                if (client.isConnected()) {
-                    clientRef.set(client)
-                    connected.set(true)
-                    callback.onConnected()
-                } else {
-                    callback.onConnectionError(0, "Failed to reconnect")
-                }
-            } catch (e: IOException) {
-                callback.onConnectionError(e.hashCode(), e.message ?: "Unknown error")
+            if (clientRef.get() != null && connected.get()) {
+                return@submit
             }
+            connectWithRetry()
+        }
+    }
+
+    private fun tryConnectOnce(): Boolean {
+        try {
+            val client = createClient()
+            if (client.isConnected()) {
+                clientRef.set(client)
+                connected.set(true)
+                callback.onConnected()
+                return true
+            }
+            callback.onConnectionError(0, "Failed to reconnect")
+        } catch (e: IOException) {
+            callback.onConnectionError(e.hashCode(), e.message ?: "Unknown error")
+        }
+        return false
+    }
+
+    /**
+     * Keeps retrying until connected again or the screen goes to sleep.
+     * Wi-Fi can take longer than one reconnect delay to come back after wake,
+     * so a single retry leaves the grabber permanently disconnected.
+     */
+    private fun connectWithRetry() {
+        if (tryConnectOnce()) return
+        if (!reconnectEnabled.get()) return
+        while (!paused.get()) {
+            sleepSafe(reconnectDelayMs)
+            if (paused.get()) return
+            if (tryConnectOnce()) return
         }
     }
 
@@ -181,21 +208,7 @@ class HyperionThread(
             }
         }
         connected.set(false)
-
-        sleepSafe(reconnectDelayMs)
-        if (!connected.get() && !isInterrupted && !paused.get()) {
-            try {
-                val newClient = createClient()
-                if (newClient.isConnected()) {
-                    clientRef.set(newClient)
-                    connected.set(true)
-                    callback.onConnected()
-                } else {
-                    callback.onConnectionError(0, "Failed to reconnect")
-                }
-            } catch (ignored: IOException) {
-            }
-        }
+        connectWithRetry()
     }
 
     private fun sleepSafe(ms: Long) {

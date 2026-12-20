@@ -220,7 +220,8 @@ public class HyperionScreenService extends Service {
             String nullItem = (intent == null ? "intent" : "action");
             if (DEBUG) Log.v(TAG, "Null " + nullItem + " provided to start command");
             // Sticky service restarted after a kill (or started by the system
-            // without an action): resume capture on our own.
+            // without an action): stay foreground, then resume capture on our own.
+            tryStartForeground();
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm == null || pm.isInteractive()) {
                 requestAutoStart();

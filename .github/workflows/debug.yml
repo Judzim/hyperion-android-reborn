@@ -17,10 +17,20 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
         cache: gradle
-    - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
-    - name: Build debug APK
-      run: ./gradlew assembleDebug
+    - name: Decode keystore
+      run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > $RUNNER_TEMP/hyperion.p12
+    - name: Build debug APK (stable signing)
+      env:
+        KS_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      run: |
+        chmod +x gradlew
+        ./gradlew assembleDebug \
+          -Pandroid.injected.signing.store.file=$RUNNER_TEMP/hyperion.p12 \
+          -Pandroid.injected.signing.store.password="$KS_PW" \
+          -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+          -Pandroid.injected.signing.key.password="$KEY_PW"
     - name: Upload APK
       uses: actions/upload-artifact@v4
       with:

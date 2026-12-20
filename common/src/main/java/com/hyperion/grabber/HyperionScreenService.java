@@ -98,8 +98,12 @@ public class HyperionScreenService extends Service {
         public void onReceive(Context context, Intent intent) {
             switch (Objects.requireNonNull(intent.getAction())) {
                 case Intent.ACTION_SCREEN_ON:
-                    if (mHyperionThread != null) mHyperionThread.resumeConnection();
-                    if (mHyperionEncoder != null) mHyperionEncoder.resumeRecording();
+                    if (mHyperionThread == null || mHyperionEncoder == null) {
+                        requestAutoStart();
+                    } else {
+                        mHyperionThread.resumeConnection();
+                        mHyperionEncoder.resumeRecording();
+                    }
                     notifyActivity();
                 break;
                 case Intent.ACTION_SCREEN_OFF:
@@ -127,8 +131,44 @@ public class HyperionScreenService extends Service {
     public void onCreate() {
         mNotificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         mHandler = new Handler(Looper.getMainLooper());
-        
+
+        IntentFilter intentFilter = new IntentFilter();
+        intentFilter.addAction(Intent.ACTION_SCREEN_ON);
+        intentFilter.addAction(Intent.ACTION_SCREEN_OFF);
+        intentFilter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+        intentFilter.addAction(Intent.ACTION_REBOOT);
+        intentFilter.addAction(Intent.ACTION_SHUTDOWN);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(mEventReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(mEventReceiver, intentFilter);
+        }
+
         super.onCreate();
+    }
+
+    /**
+     * After the system killed the process (e.g. low-memory killer) the sticky
+     * service is recreated without the original start intent. Re-open the
+     * capture session automatically when the user enabled Grab on Boot;
+     * the PROJECT_MEDIA app-op allows the capture consent screen to return
+     * without a dialog.
+     */
+    @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
+    private void requestAutoStart() {
+        if (mHyperionThread != null || mHyperionEncoder != null) return;
+        Preferences prefs = new Preferences(getBaseContext());
+        if (!prefs.getBoolean(R.string.pref_key_boot)) return;
+        try {
+            Intent i = new Intent(this, BootActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                    | Intent.FLAG_ACTIVITY_NO_HISTORY
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            Log.e(TAG, "Auto-start failed: " + e.getMessage());
+        }
     }
 
     @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
@@ -179,6 +219,12 @@ public class HyperionScreenService extends Service {
         if (intent == null || intent.getAction() == null) {
             String nullItem = (intent == null ? "intent" : "action");
             if (DEBUG) Log.v(TAG, "Null " + nullItem + " provided to start command");
+            // Sticky service restarted after a kill (or started by the system
+            // without an action): resume capture on our own.
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null || pm.isInteractive()) {
+                requestAutoStart();
+            }
         } else  {
             final String action = intent.getAction();
             if (DEBUG) Log.v(TAG, "Start command action: " + String.valueOf(action));
@@ -203,18 +249,6 @@ public class HyperionScreenService extends Service {
                                 }
                             });
                             
-                            IntentFilter intentFilter = new IntentFilter();
-                            intentFilter.addAction(Intent.ACTION_SCREEN_ON);
-                            intentFilter.addAction(Intent.ACTION_SCREEN_OFF);
-                            intentFilter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
-                            intentFilter.addAction(Intent.ACTION_REBOOT);
-                            intentFilter.addAction(Intent.ACTION_SHUTDOWN);
-
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                registerReceiver(mEventReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED);
-                            } else {
-                                registerReceiver(mEventReceiver, intentFilter);
-                            }
                         } else {
                             haltStartup();
                         }
@@ -233,7 +267,7 @@ public class HyperionScreenService extends Service {
                     break;
             }
         }
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     @Nullable

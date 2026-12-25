@@ -27,6 +27,8 @@ class HyperionThread(
     private var lastFrameNumber = 0L
     private var sendTaskScheduled = AtomicBoolean(false)
     private val paused = AtomicBoolean(false)
+    private val cecActive = AtomicBoolean(true)
+    private val lastFrame = AtomicReference<FrameData>()
 
     val receiver: HyperionThreadListener = object : HyperionThreadListener {
         override fun sendFrame(data: ByteArray, width: Int, height: Int) {

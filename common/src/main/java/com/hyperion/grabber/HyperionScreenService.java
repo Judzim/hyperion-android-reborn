@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.Settings;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.core.app.ServiceCompat;
@@ -37,6 +38,26 @@ public class HyperionScreenService extends Service {
     public static final String BROADCAST_FILTER = "SERVICE_FILTER";
     private static final boolean DEBUG = false;
     private static final String TAG = "HyperionScreenService";
+    private static final String CEC_CAST_SETTING = "nrdp_video_platform_capabilities";
+    private final Runnable mCecPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (mHyperionThread == null) return;
+            try {
+                String v = Settings.Global.getString(getContentResolver(), CEC_CAST_SETTING);
+                if (v != null) {
+                    if (v.contains("\"activeCecState\":\"inactive\"")) {
+                        mHyperionThread.setCecActive(false);
+                    } else if (v.contains("\"activeCecState\":\"active\"")) {
+                        mHyperionThread.setCecActive(true);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "CEC poll failed: " + e.getMessage());
+            }
+            mHandler.postDelayed(this, 1000);
+        }
+    };
     
     private boolean mForegroundFailed = false;
     private PowerManager.WakeLock mWakeLock;
@@ -235,7 +256,9 @@ public class HyperionScreenService extends Service {
                         if (isPrepared) {
                             tryStartForeground();
                             acquireWakeLock();
-                            
+                            mHandler.removeCallbacks(mCecPoll);
+                            mHandler.post(mCecPoll);
+
                             mHandler.post(new Runnable() {
                                 @Override
                                 public void run() {
@@ -280,6 +303,7 @@ public class HyperionScreenService extends Service {
     public void onDestroy() {
         if (DEBUG) Log.v(TAG, "Ending service");
 
+        if (mHandler != null) mHandler.removeCallbacks(mCecPoll);
         try {
             unregisterReceiver(mEventReceiver);
         } catch (Exception e) {

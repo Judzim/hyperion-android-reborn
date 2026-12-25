@@ -31,7 +31,7 @@ class HyperionThread(
     val receiver: HyperionThreadListener = object : HyperionThreadListener {
         override fun sendFrame(data: ByteArray, width: Int, height: Int) {
             val client = clientRef.get()
-            if (paused.get() || client == null || !client.isConnected()) return
+            if (paused.get() || !cecActive.get() || client == null || !client.isConnected()) return
 
             ++lastFrameNumber
             latestFrame.set(FrameData(data, width, height, lastFrameNumber))
@@ -46,8 +46,9 @@ class HyperionThread(
                 val frame = latestFrame.getAndSet(null) ?: return
                 val client = clientRef.get()
 
-                if (client != null && client.isConnected()) {
+                if (cecActive.get() && client != null && client.isConnected()) {
                     client.setImage(frame.data, frame.width, frame.height, priority, FRAME_DURATION)
+                    lastFrame.set(frame)
 
                     if (client is HyperionFlatBuffers) {
                         client.cleanReplies()
@@ -186,6 +187,40 @@ class HyperionThread(
             sleepSafe(reconnectDelayMs)
             if (paused.get()) return
             if (tryConnectOnce()) return
+        }
+    }
+
+    /**
+     * TV switched to another HDMI input (Google Cast's CEC state): freeze the
+     * LEDs to solid white instead of the stale last frame; restore the last
+     * real frame when this HDMI input is active again.
+     */
+    fun setCecActive(active: Boolean) {
+        if (cecActive.get() == active) return
+        cecActive.set(active)
+        if (networkExecutor.isShutdown) return
+        networkExecutor.submit {
+            val client = clientRef.get()
+            if (client == null || !client.isConnected()) return@submit
+            try {
+                if (!active) {
+                    val f = lastFrame.get()
+                    val w = if (f != null) f.width else 64
+                    val h = if (f != null) f.height else 36
+                    val white = ByteArray(w * h * 3)
+                    for (i in white.indices) white[i] = 0xFF.toByte()
+                    client.setImage(white, w, h, priority, FRAME_DURATION)
+                    if (client is HyperionFlatBuffers) client.cleanReplies()
+                } else {
+                    val f = lastFrame.get()
+                    if (f != null) {
+                        client.setImage(f.data, f.width, f.height, priority, FRAME_DURATION)
+                        if (client is HyperionFlatBuffers) client.cleanReplies()
+                    }
+                }
+            } catch (e: IOException) {
+                handleError(e)
+            }
         }
     }
 

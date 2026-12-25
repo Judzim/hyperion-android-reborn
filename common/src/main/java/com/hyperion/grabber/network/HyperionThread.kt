@@ -33,11 +33,17 @@ class HyperionThread(
     val receiver: HyperionThreadListener = object : HyperionThreadListener {
         override fun sendFrame(data: ByteArray, width: Int, height: Int) {
             val client = clientRef.get()
-            if (paused.get() || !cecActive.get() || client == null || !client.isConnected()) return
+            if (paused.get() || client == null || !client.isConnected()) return
 
             ++lastFrameNumber
-            latestFrame.set(FrameData(data, width, height, lastFrameNumber))
-            
+            val frame = FrameData(data, width, height, lastFrameNumber)
+            if (!cecActive.get()) {
+                // TV is on another input: keep the latest real frame for restoration.
+                lastFrame.set(frame)
+                return
+            }
+            latestFrame.set(frame)
+
             if (sendTaskScheduled.compareAndSet(false, true)) {
                 networkExecutor.submit { sendLatestFrame() }
             }

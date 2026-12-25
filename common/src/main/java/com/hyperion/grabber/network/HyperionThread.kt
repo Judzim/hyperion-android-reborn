@@ -173,6 +173,7 @@ class HyperionThread(
             if (client.isConnected()) {
                 clientRef.set(client)
                 connected.set(true)
+                restoreCecState(client)
                 callback.onConnected()
                 return true
             }
@@ -210,25 +211,28 @@ class HyperionThread(
         networkExecutor.submit {
             val client = clientRef.get()
             if (client == null || !client.isConnected()) return@submit
-            try {
-                if (!active) {
-                    val f = lastFrame.get()
-                    val w = if (f != null) f.width else 64
-                    val h = if (f != null) f.height else 36
-                    val white = ByteArray(w * h * 3)
-                    for (i in white.indices) white[i] = 0xFF.toByte()
-                    client.setImage(white, w, h, priority, FRAME_DURATION)
-                    if (client is HyperionFlatBuffers) client.cleanReplies()
-                } else {
-                    val f = lastFrame.get()
-                    if (f != null) {
-                        client.setImage(f.data, f.width, f.height, priority, FRAME_DURATION)
-                        if (client is HyperionFlatBuffers) client.cleanReplies()
-                    }
+            restoreCecState(client)
+        }
+    }
+
+    /** Push the current CEC override (solid white on another input, else the last real frame). */
+    private fun restoreCecState(client: HyperionClient) {
+        try {
+            if (!cecActive.get()) {
+                val f = lastFrame.get()
+                val w = if (f != null) f.width else 64
+                val h = if (f != null) f.height else 36
+                val white = ByteArray(w * h * 3)
+                for (i in white.indices) white[i] = 0xFF.toByte()
+                client.setImage(white, w, h, priority, FRAME_DURATION)
+            } else {
+                val f = lastFrame.get()
+                if (f != null) {
+                    client.setImage(f.data, f.width, f.height, priority, FRAME_DURATION)
                 }
-            } catch (e: IOException) {
-                handleError(e)
             }
+            if (client is HyperionFlatBuffers) client.cleanReplies()
+        } catch (ignored: IOException) {
         }
     }
 
@@ -244,6 +248,7 @@ class HyperionThread(
                 if (client.isConnected()) {
                     clientRef.set(client)
                     connected.set(true)
+                    restoreCecState(client)
                     callback.onConnected()
                     return
                 }

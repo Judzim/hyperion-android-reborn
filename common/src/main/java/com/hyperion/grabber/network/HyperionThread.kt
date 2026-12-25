@@ -111,16 +111,35 @@ class HyperionThread(
         lastFrameNumber = 0
         sendTaskScheduled.set(false)
 
-        // Drop the socket: after sleep/wake the old TCP connection is dead but
-        // Socket.isConnected() still reports true, so it must not be reused.
-        val client = clientRef.getAndSet(null)
-        if (client != null) {
-            try {
-                client.disconnect()
-            } catch (ignored: IOException) {
+        // Send clear(priority) and drop the socket, serialized on the network executor
+        // so the clear goes out before the socket closes (Hyperion then falls back to
+        // lower priorities / LEDs off). The old TCP connection is dead after sleep/wake
+        // while Socket.isConnected() still reports true, so it must not be reused.
+        if (!networkExecutor.isShutdown) {
+            networkExecutor.submit {
+                val client = clientRef.getAndSet(null)
+                if (client != null) {
+                    try {
+                        if (client.isConnected()) client.clear(priority)
+                    } catch (ignored: IOException) {
+                    }
+                    try {
+                        client.disconnect()
+                    } catch (ignored: IOException) {
+                    }
+                }
+                connected.set(false)
             }
+        } else {
+            val client = clientRef.getAndSet(null)
+            if (client != null) {
+                try {
+                    client.disconnect()
+                } catch (ignored: IOException) {
+                }
+            }
+            connected.set(false)
         }
-        connected.set(false)
 
         // Stop the connect() retry loop so it can't create a duplicate client while paused.
         if (isAlive) {
